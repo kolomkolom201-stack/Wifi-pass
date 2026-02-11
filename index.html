@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+    <meta charset="UTF-8">
+    <title>Surjo WiFi - Connect</title>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #0f172a; color: white; text-align: center; margin: 0; display: flex; align-items: center; justify-content: center; height: 100vh; }
+        .box { background: #1e293b; padding: 30px; border-radius: 20px; width: 320px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+        .hidden { display: none; }
+        input { width: 90%; padding: 12px; margin-top: 10px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: white; outline: none; }
+        button { background: #3b82f6; color: white; border: none; padding: 12px; border-radius: 8px; width: 100%; cursor: pointer; margin-top: 15px; font-weight: bold; }
+        #timer { font-size: 45px; color: #ef4444; margin: 15px 0; font-weight: bold; }
+        .reset-link { color: #94a3b8; font-size: 13px; text-decoration: underline; cursor: pointer; display: block; margin-top: 20px; }
+    </style>
+</head>
+<body>
+
+<div class="box">
+    <h2 style="color: #3b82f6;">সূর্য ওয়াইফাই ☀️</h2>
+
+    <div id="step1">
+        <input type="text" id="uName" placeholder="আপনার নাম লিখুন">
+        <button onclick="sendRequest()">রিকোয়েস্ট পাঠান</button>
+    </div>
+
+    <div id="stepWait" class="hidden">
+        <p>অ্যাডমিন চেক করছে...</p>
+        <div id="timer">00:00</div>
+    </div>
+
+    <div id="stepFinal" class="hidden">
+        <div id="statusBox" style="padding:15px; border-radius:10px;">
+            <p id="finalMsg"></p>
+            <h2 id="passShow" style="color:#fbbf24; font-size:30px;"></h2>
+            <button id="cpBtn" style="background:#10b981;" onclick="copyPass()">পাসওয়ার্ড কপি 📋</button>
+        </div>
+    </div>
+
+    <span class="reset-link" onclick="resetSystem()">নতুন রিকোয়েস্ট পাঠান 🔄</span>
+</div>
+
+<script>
+    const firebaseConfig = { databaseURL: "https://love-25b32-default-rtdb.firebaseio.com/" };
+    if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
+    const database = firebase.database();
+
+    let timerInterval;
+
+    function sendRequest() {
+        const name = document.getElementById('uName').value;
+        if(!name) return alert("নাম দিন!");
+        const id = database.ref('requests').push().key;
+        localStorage.setItem('wifi_id', id);
+        database.ref('requests/' + id).set({ name: name, status: "waiting", startTime: Date.now() });
+        
+        database.ref('settings').once('value', s => {
+            const set = s.val();
+            if(set && set.botToken) {
+                fetch(`https://api.telegram.org/bot${set.botToken}/sendMessage?chat_id=${set.chatId}&text=${encodeURIComponent("🔔 নতুন রিকোয়েস্ট: "+name)}`);
+            }
+        });
+        listen(id);
+    }
+
+    function listen(id) {
+        document.getElementById('step1').classList.add('hidden');
+        document.getElementById('stepWait').classList.remove('hidden');
+        document.getElementById('stepFinal').classList.add('hidden');
+
+        database.ref('requests/' + id).on('value', snap => {
+            const data = snap.val();
+            if(!data) return;
+            if(data.status !== "waiting") {
+                clearInterval(timerInterval);
+                showResult(data);
+            } else {
+                runTimer(data.startTime, id);
+            }
+        });
+    }
+
+    function runTimer(start, id) {
+        clearInterval(timerInterval);
+        database.ref('settings').once('value', s => {
+            const set = s.val() || { autoMode: "on", autoTime: 10, defaultPassword: "WIFI" };
+            
+            timerInterval = setInterval(() => {
+                const elapsed = Math.floor((Date.now() - start) / 1000);
+                const remain = (parseInt(set.autoTime) * 60) - elapsed;
+
+                if (remain <= 0) {
+                    clearInterval(timerInterval);
+                    if(set.autoMode === "on") {
+                        database.ref('requests/' + id).update({ 
+                            status: "approved", 
+                            password: set.defaultPassword, 
+                            device: "অটো সিস্টেম" 
+                        });
+                    }
+                } else {
+                    const m = Math.floor(remain / 60);
+                    const s = remain % 60;
+                    document.getElementById('timer').innerText = `${m}:${s < 10 ? '0' : ''}${s}`;
+                }
+            }, 1000);
+        });
+    }
+
+    function showResult(data) {
+        document.getElementById('stepWait').classList.add('hidden');
+        document.getElementById('stepFinal').classList.remove('hidden');
+        const box = document.getElementById('statusBox');
+        if(data.status === "approved") {
+            box.style.background = "#064e3b";
+            document.getElementById('finalMsg').innerText = "✅ অনুমোদিত!";
+            document.getElementById('passShow').innerText = data.password;
+        } else {
+            box.style.background = "#450a0a";
+            document.getElementById('finalMsg').innerText = "❌ রিজেক্ট: " + (data.warning || "বিল বাকি");
+        }
+    }
+
+    function resetSystem() {
+        localStorage.removeItem('wifi_id');
+        location.reload();
+    }
+
+    function copyPass() {
+        navigator.clipboard.writeText(document.getElementById('passShow').innerText);
+        alert("কপি হয়েছে!");
+    }
+
+    const savedId = localStorage.getItem('wifi_id');
+    if(savedId) listen(savedId);
+</script>
+</body>
+</html>
